@@ -1,0 +1,249 @@
+tosca_definitions_version: alien_dsl_2_0_0
+
+metadata:
+  template_name: otc.paas.rds
+  template_author: otc
+  template_version: 1.0.8
+
+description: >
+  Provides components for Relational Database Service.
+
+imports:
+  - tosca-normative-types:1.0.0-ALIEN20
+  - otc.servicecatalogs.mysql:1.1.2 # import otc.capabilities.Endpoint.MySQLDatabase
+
+node_types:
+  otc.nodes.paas.RDS:
+    abstract: true
+    derived_from: tosca.nodes.Root
+    description: >
+      Use this component to deploy a Relational Database Service (RDS).
+      After the deployment, use the attribute ip_address, username 'root', and the given root_password to connect to RDS.
+    tags:
+      icon: /images/rds.png
+    attributes:
+      ip_address:
+        type: string
+        description: Previous spec name for private_address.
+      private_address:
+        type: string
+        description: The private IP address assigned by the cloud provider to access the Relational Database Service.
+      public_address:
+        type: string
+        description: The public IP address assigned by the cloud provider to access the Relational Database Service. The public address is available if this RDS connects to a public network.
+    properties:
+      type:
+        type: string
+        description: Specifies the DB engine.
+        required: true
+      component_version:
+        type: version
+        description: Specifies the database version.
+        required: true
+      root_password:
+        type: string
+        constraints:
+          - pattern: "^(?=.*[0-9])(?=.*[a-z])(?=.*[A-Z])(?=.*[~!@#%^*_=+?-]).{8,32}$"
+        description: >
+          Specifies the database root password. Use 8 to 32 characters. Have at least one lowercase letter, one uppercase letter, one digit and one special character: ~!@#%^*-_=+?
+        required: true
+      instance_size:
+        type: string
+        constraints:
+          - valid_values: [ "2vCPU|4GB", "2vCPU|8GB", "4vCPU|8GB", "4vCPU|16GB", "8vCPU|16GB", "8vCPU|32GB" ]
+        default: "2vCPU|4GB"
+        required: true
+      volume_type:
+        type: string
+        description: Specifies the volume type.
+        required: true
+      volume_size:
+        type: integer
+        constraints:
+          - in_range: [ 40, 4000 ]
+        description: Specifies the volume size. Its value range is from 40 GB to 4000 GB. The value must be a multiple of 10.
+        default: 40
+        required: true
+      backup_keep_days:
+        type: integer
+        constraints:
+          - in_range: [ 1, 732 ]
+        description: >
+          Number of days automated backup files are kept, from 1 to 732. Automated backup cannot be
+          disabled.
+        default: 7
+        required: true
+      backup_start_time:
+        type: string
+        description: >
+          Specifies the automated backup UTC time. It must be a valid value in the "hh:mm-HH:MM" format.
+          The HH value must be 1 greater than the hh value. The values of mm and MM must be the same and must be set to any of the following: 00, 15, 30, or 45.
+        default: "01:00-02:00" # 03:00-04:00 Berlin time
+        required: true
+      ha_mode:
+        type: string
+        description: >
+          Specifies 'single' to create one DB instance, 'ha' for two instances in primary/standby mode, or 'read-replica' for one primary and one read replica instance.
+          If 'ha' mode is selected, two availability zones and the replication_mode are required.
+        required: true
+        default: single
+      availability_zone:
+        type: list
+        entry_schema:
+          type: string
+          constraints:
+            - valid_values: [ "az-01", "az-02", "az-03" ]
+        description: >
+          For 'single' mode: select one AZ for the DB instance. For 'ha' mode: select two AZs in the same region.
+          DB instances can be in the same AZs for low replication delay or in different AZs for high availability and reliability.
+          The value 'az-*' is equivalent to 'eu-de-*' for the deployment in region Germany, and 'eu-ch2-*' for the deployment in Swiss Open Telekom Cloud, respectively.
+        default: [ "az-02" ]
+        required: true
+      ha_replication_mode:
+        type: string
+        description: If 'ha' mode is specified, select the replication mode for the standby DB instance. If 'single' mode is specified, this option will be ignored.
+        required: false
+    capabilities:
+      database_endpoint:
+        type: tosca.capabilities.Endpoint.Database
+    requirements:
+      - network:
+          description: RDS requires one connection to a private network and may have one optional connection to a public network.
+          capability: tosca.capabilities.Connectivity
+          node: tosca.nodes.Network
+          occurrences: [ 1, 2 ]
+
+  otc.nodes.paas.rds.RDSMySQL:
+    derived_from: otc.nodes.paas.RDS
+    abstract: true
+    description: Relational Database Service MySQL
+    # tags:
+    #   icon: /images/rds.png
+    properties:
+      type:
+        type: string
+        constraints:
+          - valid_values: [ "MySQL" ] # PostgreSQL, SQLServer.
+        default: MySQL
+        required: true
+      component_version:
+        type: version
+        description: Specifies the MySQL version. T-Cloud Public supports 8.0 and 8.4.
+        default: 8.4
+        constraints:
+          - valid_values: [8.0, 8.4]
+        required: true
+      volume_type:
+        type: string
+        description: Specifies the volume type. In region 'eu-de' choose 'CLOUDSSD' for SSD storage, 'ESSD' for extreme SSD storage. In region 'eu-nl' and 'eu-ch2', choose 'ULTRAHIGH'.
+        default: CLOUDSSD
+        constraints:
+          - valid_values: [ "CLOUDSSD", "ESSD", "ULTRAHIGH" ]
+      ha_mode:
+        type: string
+        description: >
+          Specifies 'single' to create one DB instance, 'ha' for two instances in primary/standby mode.
+          If 'ha' mode is selected, two availability zones and the replication_mode are required.
+        constraints:
+          - valid_values: [ "single", "ha" ]
+        default: single
+      ha_replication_mode:
+        type: string
+        description: If 'ha' mode is specified, select the replication mode for the standby DB instance. If 'single' mode is specified, this option will be ignored.
+        constraints:
+          - valid_values: [ "async", "semisync" ]
+        required: false
+    capabilities:
+      database_endpoint:
+        type: otc.capabilities.Endpoint.MySQLServer
+        occurrences: [0, unbounded]
+
+  otc.nodes.SoftwareComponent.MySQLDatabaseConnector:
+    derived_from: tosca.nodes.SoftwareComponent
+    description: Use this component on a Compute node to create a database on a remote MySQL server (e.g., a Relational Database Service).
+    tags:
+      icon: /images/rds-mysql.png
+    attributes:
+      mysql_server_ip_address: { get_operation_output: [ SELF, Configure, pre_configure_source, MYSQL_SERVER_IP_ADDRESS ] }
+    properties:
+      name:
+        type: string
+        description: Database name to create on the remote MySQL server.
+        required: true
+        default: "DB1"
+      collation:
+        type: string
+        description: Collation mode.
+        required: false
+        default: utf8_general_ci
+      encoding:
+        type: string
+        description: Encoding mode.
+        required: false
+        default: utf8
+      user:
+        type: string
+        description: Database user to create on the remote MySQL server.
+        required: true
+        default: "db1"
+      password:
+        type: string
+        description: Database user password
+        required: true
+        default: "secret"
+      component_version:
+        type: version
+        description: (Not supported)
+        required: false
+    capabilities:
+      database_endpoint:
+        type: otc.capabilities.Endpoint.MySQLConnector
+        occurrences: [0, unbounded]
+    requirements:
+      - connect_to_mysql_server:
+          description: Connect to a remote MySQL server (e.g., a Relational Database Service).
+          capability: otc.capabilities.Endpoint.MySQLServer
+          relationship: otc.relationships.ConnectsToMySQLServer
+          occurrences: [1, 1]
+
+capability_types:
+  otc.capabilities.Endpoint.MySQLServer:
+    derived_from: tosca.capabilities.Endpoint.Database
+    description: This endpoint prepresents the endpoint of a MySQL server.
+    properties:
+      port:
+        type: integer
+        default: 3306
+        constraints:
+          - equal: 3306
+
+  otc.capabilities.Endpoint.MySQLConnector:
+    derived_from: otc.capabilities.Endpoint.MySQLDatabase
+    description: This endpoint prepresents the database endpoint of the remote MySQL server of the connector. The ip_address attribute is the IP address of the remote MySQL server.
+    properties:
+      port:
+        type: integer
+        default: 3306
+        constraints:
+          - equal: 3306
+    attributes:
+      # Set IP address to the remote MySQL server
+      ip_address: { get_attribute: [SELF, mysql_server_ip_address] }
+
+relationship_types:
+  otc.relationships.ConnectsToMySQLServer:
+    derived_from: tosca.relationships.ConnectsTo
+    attributes:
+      ip_address: { get_operation_output: [ SELF, Configure, pre_configure_source, MYSQL_SERVER_IP_ADDRESS ] }
+    interfaces:
+      Configure:
+        pre_configure_source:
+          inputs:
+            MYSQL_HOST: { get_attribute: [TARGET, database_endpoint, ip_address] }
+            MYSQL_ROOT_PASSWORD: { get_property: [TARGET, root_password] }
+            MYSQL_DB: { get_property: [SOURCE, name] }
+            MYSQL_ENCODING: { get_property: [SOURCE, encoding] }
+            MYSQL_COLLATION: { get_property: [SOURCE, collation] }
+            MYSQL_USER: { get_property: [SOURCE, user] }
+            MYSQL_PASSWORD: { get_property: [SOURCE, password] }
+          implementation: playbooks/mysqldb-client.yaml

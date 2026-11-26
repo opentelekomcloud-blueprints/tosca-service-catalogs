@@ -1,0 +1,114 @@
+tosca_definitions_version: alien_dsl_2_0_0
+
+metadata:
+  template_name: otc.iaas.obs
+  template_author: otc
+  template_version: 1.0.1
+
+description: >
+  Provides components for Object Storage.
+
+imports:
+  - tosca-normative-types:1.0.0-ALIEN20
+
+data_types:
+  otc.datatypes.obs.object_user:
+    derived_from: tosca.datatypes.Root
+    properties:
+      username:
+        type: string
+        description: Specify the user name to grant the permissions to read write objects in the buckets.
+        required: true
+      domain_id:
+        type: string
+        description: Specify the domain id of the user. Left empty if the user is in the same domain of the bucket owner.
+        required: false
+
+node_types:
+  otc.nodes.ObjectStorage:
+    abstract: true
+    derived_from: tosca.nodes.Root
+    description: >
+      Use this component to deploy an Object Storage.
+    tags:
+      icon: /images/obs.png
+    attributes:
+      bucket_id:
+        type: string
+        description: The name of the bucket.
+      bucket_domain_name:
+        type: string
+        description: The bucket domain name in the format of bucketname.obs.region.otc.t-systems.com
+      region:
+        type: string
+        description: The region this bucket resides in.
+    properties:
+      storage_class:
+        type: string
+        constraints:
+          - valid_values: [ "STANDARD", "WARM", "COLD" ]
+        description: >
+          Specifies the storage class of the bucket: STANDARD (frequently-accessed), WARM (infrequently-accessed less than 12 times a year with quick response),
+          and COLD (rarely-accessed averagely once a year for data archiving and long-term data backups). Defaults to STANDARD.
+        default: STANDARD
+        required: false
+      bucket_policy:
+        type: string
+        constraints:
+          - valid_values: [ "private", "public-read", "public-read-write" ]
+        description: >
+          Specifies the ACL for the bucket: public-read (anyone can read objects in the bucket),
+          public-read-write (anyone can read, write, or delete objects in the bucket) and
+          private (only users with access key can access the bucket). Defaults to private.
+        default: private
+        required: false
+      access_key:
+        type: string
+        description: >
+          Specify an "access_key" and "secret_key" to create the bucket. If not specified, select "auto_create_access_key" to auto create the "access_key".
+        required: false
+      secret_key:
+        type: string
+        description: >
+          Specify an "access_key" and "secret_key" to create the bucket. If you wish to create an access key automatically, select the option "auto_create_access_key".
+        required: false
+      auto_create_access_key:
+        type: boolean
+        description: >
+          If enable, an access key to access the bucket is auto-create.
+          In the topology you can also reference to the access key by using the intrinsic function 'get_secret: access_key'
+          and 'get_secret: secret_key'. The access key is auto-deleted when you delete the application.
+          Defaults to false.
+        default: false
+        required: false
+      object_user:
+        type: otc.datatypes.obs.object_user
+        description: >
+          If the bucket_policy is set to private, the bucket owner (i.e., user who creates the bucket) has the full control over it.
+          In additional, you can grant another IAM user the permissions to upload, download, and delete objects in the bucket.
+        required: false
+      versioning:
+        type: boolean
+        description: Enable versioning. Once you version-enable a bucket, it can never return to an unversioned state. You can, however, suspend versioning on that bucket. Defaults to false.
+        required: false
+      force_destroy:
+        type: boolean
+        description: >
+          If enabled, the undeployment will force to delete the bucket and all objects in the bucket.
+          If disabled, the bucket deletion may fail if the bucket still has objects. Default to false.
+        default: false
+        required: false
+    capabilities:
+      storage_endpoint:
+        type: otc.capabilities.Endpoint.ObjectStorage
+
+capability_types:
+  otc.capabilities.Endpoint.ObjectStorage:
+    derived_from: tosca.capabilities.Endpoint
+    properties:
+      port:
+        type: integer
+        default: 443
+      secure:
+        type: boolean
+        default: true

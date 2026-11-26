@@ -1,0 +1,505 @@
+tosca_definitions_version: alien_dsl_2_0_0
+
+metadata:
+  template_name: otc-iaas
+  template_author: otc
+  template_version: 1.0.4
+
+description: >
+  Contains the non-normative types definition of OTC for infrastructure-as-a-service
+
+imports:
+  - tosca-normative-types:1.0.0-ALIEN20
+
+data_types:
+  otc.datatypes.DNS:
+    derived_from: tosca.datatypes.Root
+    properties:
+      domain:
+        type: string
+        constraints:
+          - pattern: "^((?!-)[A-Za-z0-9-]{1,63}(?<!-)\\.)+[A-Za-z]{2,6}$"
+        description: >
+          Specify the domain name (e.g., example.com).
+          If the network port connects to a private network only, a DNS private zone and a record set type A will be created pointing to the private IP address of this port.
+          If the network port connects to a public network, a DNS public zone and a record set type A will be created pointing to the floating IP associated with this port.
+        required: false
+      subdomain:
+        type: string
+        description: >
+          Specify the prefix of the domain (e.g., www).
+          Blank prefix: Traffic will be routed to the domain.
+          Prefix "www": Traffic will be routed to www.example.com.
+          Prefix "*": Traffic will be routed to any subdomain of the domain.
+        required: false
+
+node_types:
+  otc.nodes.Network.Public:
+    derived_from: tosca.nodes.Network
+    description: >
+      This node represents a public provider network.
+      A compute node added to this network will be assigned with a public floating ip.
+    metadata:
+      icon: /images/public_network.png
+
+  otc.nodes.Network.Private:
+    derived_from: tosca.nodes.Network
+    description: >
+      This node represents a private network with a specified cidr range. Compute nodes added to this network will be connected to each other internally.
+      Users may add a BastionHost in this network to securely access private VMs from their local machines.
+    metadata:
+      icon: /images/private_network.png
+    properties:
+      admin_network:
+        type: boolean
+        description: >
+          Set to true to specify this is an admin network. An admin network is a private network, which the orchestrator
+          uses to provision resources on the compute nodes.
+        required: false
+        default: false
+      cidr:
+        description: >
+          Allowed cidr are 10.0.0.0/8 - 10.255.255.240/28, 172.16.0.0/12 - 172.31.255.240/28, and 192.168.0.0/16 - 192.168.255.240/28.
+        type: string
+        required: true
+        default: 10.0.0.0/24
+      start_ip:
+        type: string
+        description: >
+          Defines the starting IP of a range to be allocated for the compute instances in this network.
+          Without setting this property the IP allocation is done from the entire CIDR block of the network.
+        required: false
+      end_ip:
+        type: string
+        description: >
+          Defines the ending IP of a range to be allocated for the compute instances in this network.
+          Without setting this property the IP allocation is done from the entire CIDR block of the network.
+        required: false
+    capabilities:
+      subnet:
+        type: tosca.capabilities.Container
+        valid_source_types: [ otc.nodes.Network.Subnet ]
+        occurrences: [0, UNBOUNDED]
+
+  otc.nodes.Network.Subnet:
+    derived_from: tosca.nodes.Network
+    description: >
+      This node represents a subnet with a specified cidr range. Put this node on a network node to subdivide the given network into subnets.
+      Each subnet has a contiguous private RFC1918 IP space. Compute nodes added to this subnet will be connected to each other internally.
+    metadata:
+      icon: /images/private_subnet.png
+    properties:
+      cidr:
+        description: >
+          Allowed cidr are 10.0.0.0/8 - 10.255.255.240/28, 172.16.0.0/12 - 172.31.255.240/28, and 192.168.0.0/16 - 192.168.255.240/28.
+        type: string
+        required: true
+    requirements:
+      - network:
+          capability: tosca.capabilities.Container
+          node: otc.nodes.Network.Private
+          relationship: tosca.relationships.HostedOn
+          occurrences: [ 1, 1 ]
+
+  otc.nodes.Network.Port:
+    derived_from: tosca.nodes.network.Port
+    metadata:
+      icon: /images/port.png
+    attributes:
+      private_address:
+        type: string
+        description: The fixed IP address of the port.
+      public_address:
+        type: string
+        description: The floating ip address assigned to this port, if it connects to a public network.
+    properties:
+      dns_name:
+        type: otc.datatypes.DNS
+        description: >
+          Specify the domain name for the network port so that the IP address of this network port can be access via the domain name.
+        required: false
+    capabilities:
+      port:
+        type: otc.capabilities.network.Port
+
+  otc.nodes.Network.Port.VirtualIP:
+    derived_from: tosca.nodes.network.Port
+    description: >
+      Add a virtual IP address to one or more network ports to provide the second IP address for the network ports. This enables the use of protocols such as VRRP.
+    metadata:
+      icon: /images/port.png
+    attributes:
+      private_address:
+        type: string
+        description: The private IP address of the VIP.
+      public_address:
+        type: string
+        description: The floating ip address assigned to this VIP, if it connects to a public network.
+    properties:
+      dns_name:
+        type: otc.datatypes.DNS
+        description: >
+          Specify the domain name for the network port so that the IP address of this network port can be access via the domain name.
+        required: false
+      is_default:
+        type: boolean
+        required: false
+        default: false
+        constraints:
+          - valid_values: [ false ]
+    capabilities:
+      vip:
+        type: otc.capabilities.port.VirtualIP
+    requirements:
+      - network_ports:
+          description: Connect this virtual IP address to one or more network ports for allowed address pairs.
+          capability: otc.capabilities.network.Port
+          relationship: tosca.relationships.DependsOn
+          occurrences: [ 0, UNBOUNDED ]
+
+  otc.nodes.Network.NATGateway:
+    abstract: true
+    derived_from: tosca.nodes.Root
+    description: >
+      This node represents a NAT Gateway.
+    metadata:
+      icon: /images/nat_gateway.png
+    properties:
+      spec:
+        description: >
+          The specification of the NAT Gateway.
+          'Micro' supports up to 1,000 SNAT connections.
+          'Small' supports up to 10,000 SNAT connections.
+          'Medium' supports up to 50,000 SNAT connections.
+          'Large' supports up to 200,000 SNAT connections.
+          'Extra-large' supports up to 1,000,000 SNAT connections.
+        type: string
+        constraints:
+          # yorc should translate to '0', '1', '2' ,'3', '4'
+          - valid_values: ['Micro', 'Small', 'Medium', 'Large', 'Extra-large']
+        default: Small
+        required: true
+    capabilities:
+      rules:
+        type: otc.capabilities.Container.NATRules
+        valid_source_types: [ otc.nodes.Network.SNATRule, otc.nodes.Network.DNATRule ]
+        occurrences: [0, UNBOUNDED]
+    requirements:
+      - network:
+          description: The network this NAT Gateway connects to. Changing this creates a new NAT Gateway.
+          capability: tosca.capabilities.Connectivity
+          node: otc.nodes.Network.Private
+          relationship: tosca.relationships.Network
+          occurrences: [ 1, 1 ]
+
+  otc.nodes.Network.SNATRule:
+    abstract: true
+    derived_from: tosca.nodes.Root
+    description: >
+      This node represents an SNAT Rule. Using this node will create a floating IP for the SNAT rule.
+    metadata:
+      icon: /images/snat_gateway.png
+    attributes:
+      public_address:
+        type: string
+        description: The public IP address used by this SNAT rule.
+    properties:
+      cidr:
+        description: >
+          Specifies CIDR, which can be in the format of a network segment or a host IP address. If not specified, the whole CIDR range of the network will be used. Meaning all computes in the network will be SNAT.
+          Changing this creates a new SNAT rule.
+        type: string
+        required: false
+    requirements:
+      - nat_gateway:
+          capability: otc.capabilities.Container.NATRules
+          node: otc.nodes.Network.NATGateway
+          relationship: tosca.relationships.HostedOn
+          occurrences: [ 1, 1 ]
+
+  otc.nodes.Network.DNATRule:
+    abstract: true
+    derived_from: tosca.nodes.Root
+    description: >
+      This node represents an DNAT Rule. Using this node will create a floating IP for the DNAT rule.
+    metadata:
+      icon: /images/dnat_gateway.png
+    attributes:
+      public_address:
+        type: string
+        description: The public IP address used by this DNAT rule.
+    properties:
+      protocol:
+        description: >
+          Specifies the protocol type.
+          If you create a rule that applies to all port types, set protocol to 'any', 'internal_service_port' to 0, and 'external_service_port' to 0.
+          Changing this creates a new DNAT rule.
+        type: string
+        constraints:
+          - valid_values: ['tcp', 'udp', 'any']
+        required: true
+        default: any
+      external_service_port:
+        description: >
+          Specifies port used by ECSs to provide services for external systems.
+          Changing this creates a new DNAT rule.
+        type: integer
+        required: true
+        constraints:
+          - in_range: [ 0, 65535 ]
+        default: 0
+      internal_service_port:
+        description: >
+          Specifies port used by ECSs to provide services for internal systems.
+          Changing this creates a new DNAT rule.
+        type: integer
+        required: true
+        constraints:
+          - in_range: [ 0, 65535 ]
+        default: 0
+    requirements:
+      - nat_gateway:
+          capability: otc.capabilities.Container.NATRules
+          node: otc.nodes.Network.NATGateway
+          relationship: tosca.relationships.HostedOn
+          occurrences: [ 1, 1 ]
+      - forward_to_dnat_port:
+          description: The network port of an ECS for DNAT.
+          capability: otc.capabilities.network.Port
+          node: otc.nodes.Network.Port
+          relationship: tosca.relationships.DependsOn
+          occurrences: [ 1, 1 ]
+
+  otc.nodes.BlockStorage.BootVolume:
+    abstract: true
+    derived_from: tosca.nodes.BlockStorage
+    metadata:
+      icon: /images/block_storage.png
+    description: Attach this node to a compute to boot the compute from volume
+    properties:
+      image_id:
+        type: string
+        description: The image ID from which to create the volume. Changing this creates a new volume.
+        required: false
+      image_name:
+        type: string
+        description: The image name from which to create the volume. If 'image_id' is set, we will use the 'image_id'. Changing this creates a new volume.
+        required: false
+      volume_type:
+        type: string
+        description: The type of volume to create. Changing this creates a new volume.
+        required: false
+        default: SSD
+    attributes:
+      volume_id:
+        type: string
+        description: A unique identifier of the boot volume after creation.
+
+  otc.nodes.Compute:
+    abstract: true
+    derived_from: tosca.nodes.Compute
+    metadata:
+      icon: /images/compute.png
+    properties:
+      user_data:
+        type: string
+        description: User data to provide when launching the instance
+        required: false
+      availability_zone:
+        type: string
+        description: >
+          The availability zone for the compute.
+        required: false
+    capabilities:
+      host:
+        type: otc.capabilities.Compute
+        valid_source_types: [ tosca.nodes.SoftwareComponent ]
+
+  otc.nodes.LoadBalancer:
+    abstract: true
+    derived_from: tosca.nodes.Root
+    description: >
+      The OTC Load Balancer node represents logical function that be used in conjunction with a Floating Address to distribute an application’s
+      traffic (load) across a number of instances of the application (e.g., for a clustered or scaled application).
+    metadata:
+      icon: /images/loadbalancer.png
+    properties:
+      name:
+         type: string
+         description: Generic name of the resource
+         required: false
+    requirements:
+      - network:
+          capability: tosca.capabilities.Connectivity
+          relationship: tosca.relationships.Network
+          occurrences: [ 1, 2 ]
+    capabilities:
+      container:
+        type: tosca.capabilities.Container
+        occurrences: [1, UNBOUNDED]
+        description: Relation to LB listeners
+
+  otc.nodes.LoadBalancerListener:
+    abstract: true
+    derived_from: tosca.nodes.Root
+    description: >
+      The Load Balancer Listener represents external endpoint of the Load Balancer
+    metadata:
+      icon: /images/lb_listener.png
+    properties:
+      method:
+        type: string
+        description: load balancing method
+        required: true
+        default: ROUND_ROBIN
+        constraints:
+          - valid_values: [ROUND_ROBIN, LEAST_CONNECTIONS, SOURCE_IP, SOURCE_IP_PORT]
+      monitor_type:
+        type: string
+        description: load balancing monitor type
+        required: true
+        default: PING
+        # TODO: OTC supports only TCP, HTTP?
+        constraints:
+          - valid_values: [ PING, TCP, HTTP, HTTPS, TLS-HELLO, UDP-CONNECT ]
+      probe_delay:
+        type: integer
+        description: The time, in seconds, between sending probes to members.
+        required: true
+        default: 5
+        constraints:
+          - in_range: [1, 50]
+      probe_timeout:
+        type: integer
+        description: Maximum number of seconds for a monitor to wait for a ping reply before it times out. The value must be less than the delay value.
+        required: true
+        default: 3
+        constraints:
+          - in_range: [1, 50]
+      max_retries:
+        type: integer
+        description: Number of permissible ping failures before changing the member's status to INACTIVE. Must be a number between 1 and 10.
+        required: true
+        default: 3
+        constraints:
+          - in_range: [1, 10]
+      url_path:
+        type: string
+        description: URI path that will be accessed if monitor type is HTTP or HTTPS.
+        required: false
+        default: /
+      http_method:
+        type: string
+        description: The HTTP method used for requests by the monitor. If this attribute is not specified, it defaults to "GET".
+        required: false
+        default: GET
+        constraints:
+          - valid_values: [GET, POST, PUT, HEAD]
+      expected_codes:
+        type: string
+        description: Expected HTTP codes for a passing HTTP(S) monitor. You can either specify a single status like "200", or a range like "200-202".
+        required: false
+        default: 200
+    capabilities:
+      client:
+        type: otc.capabilities.ELBEndpoint
+        occurrences: [0, UNBOUNDED]
+        description: the endpoint of the ELB client can connect to
+    requirements:
+      - loadbalancer:
+          relationship: tosca.relationships.HostedOn
+          capability: tosca.capabilities.Container
+          node: tosca.nodes.LoadBalancer
+          occurrences: [1, 1]
+          description: Relation to the parent load balancer
+      - application:
+          capability: tosca.capabilities.Endpoint
+          relationship: tosca.relationships.ConnectsTo
+          occurrences: [1, UNBOUNDED]
+          description: Connection to one or more load balanced applications
+
+  otc.nodes.LoadBalancerHttpListener:
+    abstract: true
+    derived_from: otc.nodes.LoadBalancerListener
+    description: >
+      Openstack implementation of Load Balancer node with HTTP listener
+    metadata:
+      icon: /images/lb_httplistener.png
+    capabilities:
+      client:
+        type: otc.capabilities.ELBHttpEndpoint
+        occurrences: [0, UNBOUNDED]
+        description: the endpoint of the ELB client can connect to
+
+capability_types:
+  otc.capabilities.ELBEndpoint:
+    derived_from: tosca.capabilities.Endpoint
+    description: >
+      Load balancer endpoint for client connection with TCP and UDP protocol
+    properties:
+      protocol:
+        type: string
+        description: Listener protocol
+        default: TCP
+        constraints:
+          - valid_values: [ TCP, UDP ]
+      port:
+        type: integer
+        description: The port of the listener.
+        required: true
+        constraints:
+          - in_range: [ 1, 65535 ]
+
+  otc.capabilities.ELBHttpEndpoint:
+    derived_from: otc.capabilities.ELBEndpoint
+    description: >
+      Load balancer endpoint for client connection with HTTP and HTTPS protocol
+    properties:
+      protocol:
+        type: string
+        description: Listener protocol
+        default: HTTP
+        # TODO: OTC supports only TCP, HTTP, HTTPS?
+        constraints:
+          - valid_values: [ HTTP, HTTPS, TERMINATED_HTTPS ]
+
+  otc.capabilities.Container.DnsRecordset:
+    derived_from: tosca.capabilities.Container
+    description: This capability allows a DNS zone to host DNS record sets.
+
+  otc.capabilities.port.VirtualIP:
+    derived_from: tosca.capabilities.Node
+
+  otc.capabilities.Compute:
+    derived_from: tosca.capabilities.Compute
+    properties:
+      gpu:
+        type: boolean
+        description: >
+          Set to true for GPU-accelerated flavor. Provides GPUs and high computing performance.
+        required: false
+        default: false
+      num_cpus:
+        type: integer
+        description: Number of vCPUs of the Compute node.
+        required: false
+        default: 1
+        constraints:
+          - greater_or_equal: 1
+          - valid_values: [ 1, 2, 4, 8, 12, 16, 24, 28, 32, 40, 48, 56, 60, 64, 80, 96, 104, 112, 208 ]
+      mem_size:
+        type: scalar-unit.size
+        description: Size of memory of the Compute node in GB.
+        required: false
+        default: 1 GB
+        constraints:
+          - greater_or_equal: 1 GB
+          - valid_values: [ 1 GB, 2 GB, 4 GB, 8 GB, 16 GB, 24 GB, 32 GB, 48 GB, 64 GB, 96 GB, 128 GB, 192 GB, 256 GB, 280 GB, 348 GB, 384 GB, 512 GB, 540 GB, 560 GB, 696 GB, 768 GB, 1466 GB, 2932 GB, 2948 GB, 5896 GB ]
+
+  otc.capabilities.Container.NATRules:
+    derived_from: tosca.capabilities.Container
+    description: This capability allows a NAT Gateway to host NAT rules.
+
+  otc.capabilities.network.Port:
+    description: This capability resprents a network port.
+    derived_from: tosca.capabilities.Node

@@ -1,0 +1,42 @@
+# Copyright (C) 2022 Open Telekom Cloud - T-Systems International GmbH.
+# Use of this source code is governed by Apache 2 LICENSE that can be found in the LICENSE file.
+
+- name: Create MySQL database and user on the remote MySQL server
+  hosts: all
+  strategy: free
+  gather_facts: yes
+  tasks:
+    - name: Ensure PyMySQL package
+      become: true
+      package:
+        name: python3-PyMySQL
+        state: present
+      when: ansible_facts['os_family'] == 'RedHat'
+    - name: Ensure PyMySQL package
+      become: true
+      package:
+        name: python3-pymysql
+        state: present
+      when: ansible_facts['os_family'] == 'Debian'
+    - name: Create MySQL database on the remote MySQL server
+      mysql_db:
+        name: "{{ MYSQL_DB }}"
+        collation: "{{ MYSQL_COLLATION }}"
+        encoding: "{{ MYSQL_ENCODING }}"
+        login_user: root
+        login_host: "{{ MYSQL_HOST }}"
+        login_password: "{{ MYSQL_ROOT_PASSWORD }}"
+        state: present
+    - name: Create MySQL user on the remote MySQL server
+      mysql_user:
+        name: "{{ MYSQL_USER }}"
+        password: "{{ MYSQL_PASSWORD }}"
+        host: '%'
+        priv: "{{ MYSQL_DB }}.*:ALL"
+        state: present
+        login_user: root
+        login_host: "{{ MYSQL_HOST }}"
+        login_password: "{{ MYSQL_ROOT_PASSWORD }}"
+    - name: Set ip_address attribute to the remote MySQL server
+      set_fact:
+        MYSQL_SERVER_IP_ADDRESS: "{{ MYSQL_HOST }}"
